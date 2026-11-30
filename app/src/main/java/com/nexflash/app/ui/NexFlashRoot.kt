@@ -9,7 +9,7 @@ import android.os.Environment
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,6 +23,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,7 +32,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nexflash.app.adb.Device
 import com.nexflash.app.ui.theme.Accent
-import com.nexflash.app.ui.theme.NexFlashTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -59,25 +61,58 @@ fun NexFlashRoot(vm: MainViewModel = viewModel()) {
     }
 
     Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
+        containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            TopAppBar(
-                title = { Text("NexFlash") },
-                actions = {
-                    AccentMenu(selected = s.accent, onSelect = vm::setAccent)
-                    IconButton(onClick = vm::refresh, enabled = !s.busy) { Icon(Icons.Default.Refresh, "Refrescar") }
+            Column {
+                TopAppBar(
+                    title = { Text("NexFlash", style = MaterialTheme.typography.titleMedium) },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        titleContentColor = MaterialTheme.colorScheme.onPrimary,
+                        actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                        navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    actions = {
+                        AccentMenu(selected = s.accent, onSelect = vm::setAccent)
+                        IconButton(onClick = vm::refresh, enabled = !s.busy) {
+                            Icon(Icons.Default.Refresh, "Refrescar")
+                        }
+                    }
+                )
+                PrimaryTabRow(
+                    selectedTabIndex = tab,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    indicator = { positions ->
+                        TabRowDefaults.SecondaryIndicator(
+                            Modifier.tabIndicatorOffset(positions[tab]),
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                ) {
+                    tabs.forEachIndexed { i, t ->
+                        Tab(
+                            selected = tab == i,
+                            onClick = { tab = i },
+                            text = { Text(t, style = MaterialTheme.typography.labelLarge) },
+                            selectedContentColor = MaterialTheme.colorScheme.onPrimary,
+                            unselectedContentColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
+                        )
+                    }
                 }
-            )
+            }
         }
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
-            if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            PrimaryTabRow(selectedTabIndex = tab) {
-                tabs.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
-            }
+            if (s.busy) LinearProgressIndicator(
+                Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.onPrimary,
+                trackColor = MaterialTheme.colorScheme.primary
+            )
+            StatusRow(s, vm) { requestAllFiles() }
             when (tab) {
-                0 -> AdbTab(s, vm, ::requestAllFiles)
-                1 -> FastbootTab(s, vm, ::requestAllFiles)
+                0 -> AdbTab(s, vm)
+                1 -> FastbootTab(s, vm)
                 2 -> ConsoleTab(s, vm)
             }
         }
@@ -89,11 +124,124 @@ fun AccentMenu(selected: Int, onSelect: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Default.Palette, "Acento") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(28.dp)
+        ) {
             Accent.entries.forEachIndexed { i, a ->
-                DropdownMenuItem(text = { Text(a.label) }, onClick = { onSelect(i); open = false },
-                    leadingIcon = { if (i == selected) Icon(Icons.Default.Check, null) })
+                DropdownMenuItem(
+                    text = { Text(a.label, style = MaterialTheme.typography.bodyMedium) },
+                    onClick = { onSelect(i); open = false },
+                    leadingIcon = { if (i == selected) Icon(Icons.Default.Check, null) }
+                )
             }
+        }
+    }
+}
+
+@Composable
+fun M3Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    }
+}
+
+@Composable
+fun SectionTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+fun PillContent(text: String, icon: ImageVector) {
+    Icon(icon, null, Modifier.size(18.dp))
+    Spacer(Modifier.width(8.dp))
+    Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+fun M3Pill(
+    text: String,
+    icon: ImageVector,
+    enabled: Boolean = true,
+    filled: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(24.dp)
+    val padding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+    if (filled) {
+        FilledTonalButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier.heightIn(min = 44.dp),
+            shape = shape,
+            contentPadding = padding,
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        ) { PillContent(text, icon) }
+    } else {
+        OutlinedButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier.heightIn(min = 44.dp),
+            shape = shape,
+            contentPadding = padding,
+            border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.18f),
+                contentColor = MaterialTheme.colorScheme.primary
+            )
+        ) { PillContent(text, icon) }
+    }
+}
+
+@Composable
+fun StatusChip(text: String, icon: ImageVector) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+    ) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(14.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(text, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+fun StatusRow(s: UiState, vm: MainViewModel, onRequestAllFiles: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        StatusChip(s.status, Icons.Default.Info)
+        StatusChip("ADB ${s.adbDevices.size}", Icons.Default.Usb)
+        StatusChip("FB ${s.fbDevices.size}", Icons.Default.FlashOn)
+        Spacer(Modifier.weight(1f))
+        if (s.busy) {
+            M3Pill("Detener", Icons.Default.Stop) { vm.cancel() }
+        } else {
+            M3Pill(
+                if (s.allFilesAccess) "Archivos" else "Activar archivos",
+                Icons.Default.Folder,
+                filled = s.allFilesAccess,
+                onClick = onRequestAllFiles
+            )
         }
     }
 }
@@ -102,68 +250,33 @@ fun AccentMenu(selected: Int, onSelect: (Int) -> Unit) {
 fun DevicePicker(devices: List<Device>, selected: String?, onSelect: (String) -> Unit, label: String) {
     var exp by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(expanded = exp, onExpandedChange = { exp = it }) {
-        OutlinedTextField(value = selected ?: "Sin dispositivos", onValueChange = {}, readOnly = true, label = { Text(label) },
+        OutlinedTextField(
+            value = selected ?: "Sin dispositivos",
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label, style = MaterialTheme.typography.bodySmall) },
+            textStyle = MaterialTheme.typography.bodyMedium,
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(exp) },
-            modifier = Modifier.menuAnchor().fillMaxWidth(), shape = RoundedCornerShape(24.dp))
-        ExposedDropdownMenu(expanded = exp, onDismissRequest = { exp = false }) {
-            devices.forEach { d -> DropdownMenuItem(text = { Text("${d.serial}  [${d.state}] ${d.detail}") }, onClick = { onSelect(d.serial); exp = false }) }
-        }
-    }
-}
-
-@Composable
-fun SectionTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-}
-
-@Composable
-fun HeroCard(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    ElevatedCard(shape = RoundedCornerShape(28.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            FilledTonalIconButton(onClick = {}, enabled = false) { Icon(icon, null) }
-            Column {
-                Text(title, style = MaterialTheme.typography.headlineSmall)
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-}
-
-@Composable
-fun Pill(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(999.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
-        Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(text)
-    }
-}
-
-@Composable
-fun PartitionButton(text: String, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(999.dp)
-    val padding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-    if (selected) {
-        FilledTonalButton(onClick = onClick, shape = shape, contentPadding = padding) {
-            Icon(Icons.Default.Check, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(text)
-        }
-    } else {
-        OutlinedButton(onClick = onClick, shape = shape, contentPadding = padding) { Text(text) }
-    }
-}
-
-@Composable
-fun AllFilesCard(granted: Boolean, onRequest: () -> Unit) {
-    ElevatedCard(shape = RoundedCornerShape(28.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Icon(Icons.Default.Folder, null, Modifier.size(28.dp), MaterialTheme.colorScheme.primary)
-            Column(Modifier.weight(1f)) {
-                SectionTitle("Acceso a todos los archivos")
-                Text(
-                    if (granted) "Activo. El explorador abre ZIP/IMG directamente desde cualquier carpeta."
-                    else "Actívalo para explorar y cargar archivos grandes sin esperar al selector del sistema.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                focusedLabelColor = MaterialTheme.colorScheme.primary
+            ),
+            modifier = Modifier.menuAnchor().fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp)
+        )
+        ExposedDropdownMenu(
+            expanded = exp,
+            onDismissRequest = { exp = false },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            devices.forEach { d ->
+                DropdownMenuItem(
+                    text = { Text("${d.serial}  [${d.state}] ${d.detail}", style = MaterialTheme.typography.bodySmall) },
+                    onClick = { onSelect(d.serial); exp = false }
                 )
             }
-            Pill(if (granted) "Activo" else "Activar", if (granted) Icons.Default.Check else Icons.Default.Lock, !granted, onRequest)
         }
     }
 }
@@ -177,35 +290,67 @@ private fun initialBrowserDir(): File {
 fun FileBrowserDialog(onDismiss: () -> Unit, onPick: (File) -> Unit) {
     var current by remember { mutableStateOf(initialBrowserDir().absolutePath) }
     var tick by remember { mutableIntStateOf(0) }
-    val dir = File(current)
-    val entries = remember(current, tick) {
-        runCatching {
-            dir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
-        }.getOrElse { emptyList() }
+    var entries by remember { mutableStateOf<List<File>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(current, tick) {
+        loading = true
+        val dir = File(current)
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                dir.listFiles()
+                    ?.asSequence()
+                    ?.filter { it.isDirectory || it.canRead() }
+                    ?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+                    ?.take(400)
+                    ?.toList()
+                    ?: emptyList()
+            }.getOrElse { emptyList() }
+        }
+        entries = loaded
+        loading = false
     }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Explorar archivos") },
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text("Explorar archivos", style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(current, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("Atrás", Icons.Default.KeyboardArrowUp, dir.parentFile != null) { current = dir.parentFile!!.absolutePath }
-                    Pill("Actualizar", Icons.Default.Refresh) { tick++ }
+                    M3Pill("Atrás", Icons.Default.KeyboardArrowUp, File(current).parentFile != null) {
+                        current = File(current).parentFile!!.absolutePath
+                    }
+                    M3Pill("Actualizar", Icons.Default.Refresh) { tick++ }
                 }
-                if (entries.isEmpty()) {
-                    Text("Sin archivos visibles. Activa el acceso a todos los archivos.", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
-                        items(entries, key = { it.absolutePath }) { file ->
-                            ListItem(
-                                headlineContent = { Text(file.name) },
-                                supportingContent = { Text(if (file.isDirectory) "Carpeta" else "${file.length() / 1024} KB") },
-                                leadingContent = { Icon(if (file.isDirectory) Icons.Default.Folder else Icons.Default.Description, null) },
-                                modifier = Modifier.clickable {
-                                    if (file.isDirectory) current = file.absolutePath else onPick(file)
-                                }
-                            )
+                when {
+                    loading -> LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp))
+                    entries.isEmpty() -> Text(
+                        "Sin archivos visibles. Activa el acceso a todos los archivos.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    else -> {
+                        Text("Mostrando ${entries.size} elementos", style = MaterialTheme.typography.labelSmall)
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
+                            items(entries, key = { it.absolutePath }) { file ->
+                                ListItem(
+                                    headlineContent = { Text(file.name, style = MaterialTheme.typography.bodyMedium) },
+                                    supportingContent = {
+                                        Text(
+                                            if (file.isDirectory) "Carpeta" else "${file.length() / (1024 * 1024)} MB",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    },
+                                    leadingContent = {
+                                        Icon(if (file.isDirectory) Icons.Default.Folder else Icons.Default.Description, null)
+                                    },
+                                    modifier = Modifier.clickable {
+                                        if (file.isDirectory) current = file.absolutePath else onPick(file)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -216,91 +361,141 @@ fun FileBrowserDialog(onDismiss: () -> Unit, onPick: (File) -> Unit) {
 }
 
 @Composable
-fun AdbTab(s: UiState, vm: MainViewModel, onRequestAllFiles: () -> Unit) {
+fun AdbTab(s: UiState, vm: MainViewModel) {
     val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? -> uri?.let(vm::sideload) }
     var browser by remember { mutableStateOf<((File) -> Unit)?>(null) }
     browser?.let { pick ->
         FileBrowserDialog(onDismiss = { browser = null }, onPick = { file -> pick(file); browser = null })
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { HeroCard("ADB", "Conecta por OTG, autoriza depuración USB y controla el dispositivo.", Icons.Default.Usb) }
-        item { AllFilesCard(s.allFilesAccess, onRequestAllFiles) }
-        item { DevicePicker(s.adbDevices, s.selectedAdb, vm::selectAdb, "Dispositivo ADB") }
-        item { SectionTitle("Acciones rápidas") }
-        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Devices", Icons.Default.Usb, !s.busy) { vm.runAdb(listOf("devices","-l")) }
-            Pill("Reconectar USB", Icons.Default.Cable, !s.busy) { vm.resetUsb() }
-            Pill("Shell", Icons.Default.Terminal, !s.busy) { vm.runAdb(listOf("shell","getprop","ro.product.model")) }
-            Pill("Reboot", Icons.Default.RestartAlt, !s.busy) { vm.runAdb(listOf("reboot")) }
-            Pill("Recovery", Icons.Default.Healing, !s.busy) { vm.runAdb(listOf("reboot","recovery")) }
-            Pill("Bootloader", Icons.Default.Build, !s.busy) { vm.runAdb(listOf("reboot","bootloader")) }
-            Pill("Sideload mode", Icons.Default.SystemUpdate, !s.busy) { vm.runAdb(listOf("reboot","sideload")) }
-        } }
-        item { ElevatedCard(shape = RoundedCornerShape(28.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionTitle("Sideload ZIP / ROM / GApps")
-            Text("Selecciona un .zip y NexFlash ejecuta adb sideload.", style = MaterialTheme.typography.bodySmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("Explorar ZIP", Icons.Default.FolderOpen, !s.busy) { browser = { file -> vm.sideloadFile(file) } }
-                Pill("Elegir ZIP y Sideload", Icons.Default.FolderZip, !s.busy) { zipPicker.launch(arrayOf("application/zip","*/*")) }
+        item {
+            M3Card {
+                SectionTitle("Conexión")
+                Text("Conecta por OTG y autoriza la depuración USB.", style = MaterialTheme.typography.bodySmall)
+                DevicePicker(s.adbDevices, s.selectedAdb, vm::selectAdb, "Dispositivo ADB")
             }
-        } } }
-        item { CmdCard("Comando ADB personalizado", "shell ls /sdcard", !s.busy) { vm.runRaw("adb $it") } }
+        }
+        item {
+            M3Card {
+                SectionTitle("Acciones rápidas")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    M3Pill("Devices", Icons.Default.Usb, !s.busy) { vm.runAdb(listOf("devices", "-l")) }
+                    M3Pill("Reconectar", Icons.Default.Cable, !s.busy) { vm.resetUsb() }
+                    M3Pill("Modelo", Icons.Default.Phone, !s.busy) { vm.runAdb(listOf("shell", "getprop", "ro.product.model")) }
+                    M3Pill("Reboot", Icons.Default.RestartAlt, !s.busy) { vm.runAdb(listOf("reboot")) }
+                    M3Pill("Recovery", Icons.Default.Healing, !s.busy) { vm.runAdb(listOf("reboot", "recovery")) }
+                    M3Pill("Bootloader", Icons.Default.Build, !s.busy) { vm.runAdb(listOf("reboot", "bootloader")) }
+                    M3Pill("Sideload mode", Icons.Default.SystemUpdate, !s.busy) { vm.runAdb(listOf("reboot", "sideload")) }
+                }
+            }
+        }
+        item {
+            M3Card {
+                SectionTitle("Sideload")
+                Text("Abre el ZIP desde cualquier carpeta; si el sistema da una ruta real, NexFlash la usa sin copiar el archivo.", style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    M3Pill("Explorar ZIP", Icons.Default.FolderOpen, !s.busy, true) { browser = { file -> vm.sideloadFile(file) } }
+                    M3Pill("Selector del sistema", Icons.Default.FolderZip, !s.busy) {
+                        zipPicker.launch(arrayOf("application/zip", "*/*"))
+                    }
+                }
+            }
+        }
+        item { CmdCard("Comando ADB", "shell ls /sdcard", !s.busy) { vm.runRaw("adb $it") } }
         item { LogCard(s.log, vm::clearLog) }
     }
 }
 
 @Composable
-fun FastbootTab(s: UiState, vm: MainViewModel, onRequestAllFiles: () -> Unit) {
+fun FastbootTab(s: UiState, vm: MainViewModel) {
     var partition by remember { mutableStateOf("boot") }
-    val imgPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? -> uri?.let { vm.flash(partition, it) } }
-    val vbmetaPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? -> uri?.let { vm.flashVbmetaDisable(it) } }
+    val imgPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        uri?.let { vm.flash(partition, it) }
+    }
+    val vbmetaPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        uri?.let { vm.flashVbmetaDisable(it) }
+    }
     var browser by remember { mutableStateOf<((File) -> Unit)?>(null) }
     browser?.let { pick ->
         FileBrowserDialog(onDismiss = { browser = null }, onPick = { file -> pick(file); browser = null })
     }
-    val partitions = listOf("boot","init_boot","recovery","vendor_boot","dtbo","vbmeta","system","vendor","product","super","userdata")
+    val partitions = listOf("boot", "init_boot", "recovery", "vendor_boot", "dtbo", "vbmeta", "system", "vendor", "product", "super", "userdata")
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { HeroCard("Fastboot", "Flashea particiones, consulta variables y gestiona el bootloader.", Icons.Default.FlashOn) }
-        item { AllFilesCard(s.allFilesAccess, onRequestAllFiles) }
-        item { DevicePicker(s.fbDevices, s.selectedFb, vm::selectFb, "Dispositivo Fastboot") }
-        item { SectionTitle("Acciones rápidas") }
-        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Devices", Icons.Default.Usb, !s.busy) { vm.runFastboot(listOf("devices","-l")) }
-            Pill("Reconectar USB", Icons.Default.Cable, !s.busy) { vm.resetUsb() }
-            Pill("Getvar all", Icons.Default.Info, !s.busy) { vm.runFastboot(listOf("getvar","all")) }
-            Pill("Reboot", Icons.Default.RestartAlt, !s.busy) { vm.runFastboot(listOf("reboot")) }
-            Pill("Reboot bootloader", Icons.Default.Build, !s.busy) { vm.runFastboot(listOf("reboot-bootloader")) }
-            Pill("Reboot recovery", Icons.Default.Healing, !s.busy) { vm.runFastboot(listOf("reboot","recovery")) }
-        } }
-        item { ElevatedCard(shape = RoundedCornerShape(28.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionTitle("Flash partición")
-            Text("Partición seleccionada: $partition", style = MaterialTheme.typography.bodySmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                partitions.forEach { p -> PartitionButton(p, partition == p) { partition = p } }
+        item {
+            M3Card {
+                SectionTitle("Conexión")
+                Text("Flashea en modo fastboot con el dispositivo seleccionado.", style = MaterialTheme.typography.bodySmall)
+                DevicePicker(s.fbDevices, s.selectedFb, vm::selectFb, "Dispositivo Fastboot")
             }
-            Spacer(Modifier.height(4.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("Explorar IMG", Icons.Default.FolderOpen, !s.busy && partition.isNotBlank()) { browser = { file -> vm.flash(partition, file) } }
-                Pill("Elegir IMG y Flash", Icons.Default.FlashOn, !s.busy && partition.isNotBlank()) { imgPicker.launch(arrayOf("application/octet-stream","*/*")) }
-                Pill("Erase", Icons.Default.DeleteForever, !s.busy && partition.isNotBlank()) { vm.runFastboot(listOf("erase", partition)) }
-                Pill("vbmeta desde archivo", Icons.Default.GppBad, !s.busy) { browser = { file -> vm.flashVbmetaFile(file) } }
-                Pill("Desactivar vbmeta", Icons.Default.Security, !s.busy) { vbmetaPicker.launch(arrayOf("application/octet-stream","*/*")) }
+        }
+        item {
+            M3Card {
+                SectionTitle("Acciones rápidas")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    M3Pill("Devices", Icons.Default.Usb, !s.busy) { vm.runFastboot(listOf("devices", "-l")) }
+                    M3Pill("Reconectar", Icons.Default.Cable, !s.busy) { vm.resetUsb() }
+                    M3Pill("Getvar all", Icons.Default.Info, !s.busy) { vm.runFastboot(listOf("getvar", "all")) }
+                    M3Pill("Reboot", Icons.Default.RestartAlt, !s.busy) { vm.runFastboot(listOf("reboot")) }
+                    M3Pill("Bootloader", Icons.Default.Build, !s.busy) { vm.runFastboot(listOf("reboot-bootloader")) }
+                    M3Pill("Recovery", Icons.Default.Healing, !s.busy) { vm.runFastboot(listOf("reboot", "recovery")) }
+                }
             }
-            Text("Para desactivar verificación, selecciona vbmeta.img con el explorador o coloca vbmeta.img en cache y usa comando personalizado.", style = MaterialTheme.typography.bodySmall)
-        } } }
-        item { CmdCard("Comando Fastboot personalizado", "getvar all", !s.busy) { vm.runRaw("fastboot $it") } }
+        }
+        item {
+            M3Card {
+                SectionTitle("Partición")
+                Text("Seleccionada: $partition", style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    partitions.forEach { p ->
+                        M3Pill(p, if (partition == p) Icons.Default.Check else Icons.Default.Circle, true, partition == p) { partition = p }
+                    }
+                }
+            }
+        }
+        item {
+            M3Card {
+                SectionTitle("Flashear")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    M3Pill("Explorar IMG", Icons.Default.FolderOpen, !s.busy, true) { browser = { file -> vm.flash(partition, file) } }
+                    M3Pill("Selector IMG", Icons.Default.FlashOn, !s.busy) { imgPicker.launch(arrayOf("application/octet-stream", "*/*")) }
+                    M3Pill("Erase", Icons.Default.DeleteForever, !s.busy && partition.isNotBlank()) {
+                        vm.runFastboot(listOf("erase", partition))
+                    }
+                    M3Pill("vbmeta archivo", Icons.Default.GppBad, !s.busy) { browser = { file -> vm.flashVbmetaFile(file) } }
+                    M3Pill("vbmeta selector", Icons.Default.Security, !s.busy) {
+                        vbmetaPicker.launch(arrayOf("application/octet-stream", "*/*"))
+                    }
+                }
+            }
+        }
+        item { CmdCard("Comando Fastboot", "getvar all", !s.busy) { vm.runRaw("fastboot $it") } }
         item { LogCard(s.log, vm::clearLog) }
     }
 }
 
 @Composable
 fun ConsoleTab(s: UiState, vm: MainViewModel) {
-    var cmd by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().padding(16.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedTextField(value = cmd, onValueChange = { cmd = it }, label = { Text("Comando (adb/fastboot/...)") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Ejecutar", Icons.Default.PlayArrow, !s.busy && cmd.isNotBlank()) { vm.runRaw(cmd) }
-            Pill("Limpiar log", Icons.Default.Delete, true) { vm.clearLog() }
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        M3Card {
+            SectionTitle("Consola")
+            var cmd by remember { mutableStateOf("") }
+            OutlinedTextField(
+                value = cmd,
+                onValueChange = { cmd = it },
+                label = { Text("Comando (adb/fastboot/...)", style = MaterialTheme.typography.bodySmall) },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    focusedLabelColor = MaterialTheme.colorScheme.primary
+                ),
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp)
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                M3Pill("Ejecutar", Icons.Default.PlayArrow, !s.busy && cmd.isNotBlank(), true) { vm.runRaw(cmd) }
+                M3Pill("Limpiar", Icons.Default.Delete) { vm.clearLog() }
+            }
         }
         LogCard(s.log, vm::clearLog, Modifier.weight(1f))
     }
@@ -308,27 +503,51 @@ fun ConsoleTab(s: UiState, vm: MainViewModel) {
 
 @Composable
 fun CmdCard(title: String, hint: String, enabled: Boolean, onRun: (String) -> Unit) {
-    var v by remember { mutableStateOf("") }
-    ElevatedCard(shape = RoundedCornerShape(28.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    M3Card {
         SectionTitle(title)
-        OutlinedTextField(value = v, onValueChange = { v = it }, label = { Text(hint) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp))
-        Pill("Ejecutar", Icons.Default.PlayArrow, enabled && v.isNotBlank()) { onRun(v) }
-    } }
+        var value by remember { mutableStateOf("") }
+        OutlinedTextField(
+            value = value,
+            onValueChange = { value = it },
+            label = { Text(hint, style = MaterialTheme.typography.bodySmall) },
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                focusedLabelColor = MaterialTheme.colorScheme.primary
+            ),
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp)
+        )
+        M3Pill("Ejecutar", Icons.Default.PlayArrow, enabled && value.isNotBlank(), true) { onRun(value) }
+    }
 }
 
 @Composable
 fun LogCard(log: List<String>, onClear: () -> Unit, modifier: Modifier = Modifier) {
     val scroll = rememberScrollState()
-    val text = log.joinToString("\n")
-    LaunchedEffect(text.length) { scroll.animateScrollTo(scroll.maxValue) }
-    ElevatedCard(modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.padding(14.dp)) {
+    val text = remember(log) { log.joinToString("\n") }
+    LaunchedEffect(text) { scroll.scrollTo(scroll.maxValue) }
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 SectionTitle("Log")
-                FilledTonalButton(onClick = onClear, shape = RoundedCornerShape(999.dp)) { Text("Limpiar") }
+                M3Pill("Limpiar", Icons.Default.Delete) { onClear() }
             }
-            Spacer(Modifier.height(8.dp))
-            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ) {
                 Box(Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 340.dp).padding(12.dp).verticalScroll(scroll)) {
                     Text(text.ifBlank { "Sin salida." }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
                 }
