@@ -1,18 +1,24 @@
 package com.nexflash.app.ui
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.nexflash.app.adb.Device
 import com.nexflash.app.adb.DeviceRepo
 import com.nexflash.app.adb.UsbBridge
 import com.nexflash.app.util.Bootstrap
+import com.nexflash.app.util.CmdResult
 import com.nexflash.app.util.Shell
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -21,9 +27,10 @@ data class UiState(
     val fbDevices: List<Device> = emptyList(),
     val selectedAdb: String? = null,
     val selectedFb: String? = null,
-    val log: String = "NexFlash listo.\n",
+    val log: List<String> = listOf("NexFlash listo."),
     val busy: Boolean = false,
     val accent: Int = 0,
+    val allFilesAccess: Boolean = false,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -33,10 +40,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val bridge = UsbBridge(ctx)
 
     init {
+        refreshAllFilesAccess()
         viewModelScope.launch {
             Bootstrap.ensure(ctx)
             bridge.start()
-            refresh()
+            refreshNow()
         }
     }
 
@@ -44,7 +52,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setAccent(i: Int) = _state.update { it.copy(accent = i) }
 
-    fun refresh() = viewModelScope.launch {
+    fun refreshAllFilesAccess() {
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+        _state.update { it.copy(allFilesAccess = granted) }
+    }
+
+    fun refresh() = viewModelScope.launch { refreshNow() }
+
+    private suspend fun refreshNow() {
         _state.update { it.copy(busy = true) }
         val adbScan = runCatching { DeviceRepo.listAdb(ctx) }.getOrDefault(DeviceRepo.Scan(emptyList(), "", "scan failed", 1))
         val fbScan = runCatching { DeviceRepo.listFastboot(ctx) }.getOrDefault(DeviceRepo.Scan(emptyList(), "", "scan failed", 1))
@@ -68,10 +87,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(busy = true) }
         log("[usb] reiniciando bridge/conexiones...")
         runCatching { bridge.restart() }.onFailure { log("[usb err] ${it.message}") }
-        runCatching { Shell.run(ctx, Shell.adb(ctx, listOf("kill-server"), null)) }
+        runCatching { Shell.run(ctx, Shell.adb(ctx, listOf("kill-server"), null), onLine = ::log) }
         delay(600)
         _state.update { it.copy(busy = false) }
-        refresh()
+        refreshNow()
     }
 
     fun selectAdb(s: String) = _state.update { it.copy(selectedAdb = s) }
@@ -82,47 +101,59 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun runRaw(cmd: String) = viewModelScope.launch {
         _state.update { it.copy(busy = true) }
         log("$ $cmd")
-        val env = Bootstrap.env(ctx)
-        val r = runCatching { Shell.run(ctx, listOf(Bootstrap.bin(ctx, "bash").absolutePath, "-lc", cmd), 180) }.getOrElse { com.nexflash.app.util.CmdResult(1, "", it.message ?: "error") }
-        if (r.out.isNotBlank()) log(r.out)
+        val r = runCatching {
+            Shell.run(ctx, listOf(Bootstrap.bin(ctx, "bash").absolutePath, "-lc", cmd), 180, onLine = ::log)
+        }.getOrElse { CmdResult(1, "", it.message ?: "error") }
         if (r.err.isNotBlank()) log("ERR: ${r.err}")
         log("[exit ${r.code}]")
         _state.update { it.copy(busy = false) }
-        refresh()
+        refreshNow()
     }
 
-    private fun exec(cmd: List<String>) = viewModelScope.launch {
+    private fun exec(cmd: List<String>) = viewModelScope.launch { execNow(cmd) }
+
+    private suspend fun execNow(cmd: List<String>) {
         _state.update { it.copy(busy = true) }
         log("$ " + cmd.joinToString(" "))
-        val r = runCatching { Shell.run(ctx, cmd) }.getOrElse { com.nexflash.app.util.CmdResult(1, "", it.message ?: "error") }
-        if (r.out.isNotBlank()) log(r.out)
+        val r = runCatching { Shell.run(ctx, cmd, onLine = ::log) }
+            .getOrElse { CmdResult(1, "", it.message ?: "error") }
         if (r.err.isNotBlank()) log("ERR: ${r.err}")
         log("[exit ${r.code}]")
         _state.update { it.copy(busy = false) }
-        refresh()
+        refreshNow()
     }
 
     fun sideload(uri: Uri) = viewModelScope.launch {
         val f = copyUri(uri, "sideload.zip") ?: return@launch
-        exec(Shell.adb(ctx, listOf("sideload", f.absolutePath), state.value.selectedAdb))
+        sideloadNow(f)
     }
+
+    fun sideloadFile(file: File) = exec(Shell.adb(ctx, listOf("sideload", file.absolutePath), state.value.selectedAdb))
+
+    private suspend fun sideloadNow(file: File) = execNow(Shell.adb(ctx, listOf("sideload", file.absolutePath), state.value.selectedAdb))
 
     fun flash(partition: String, uri: Uri) = viewModelScope.launch {
         val ext = (uri.lastPathSegment ?: "img").substringAfterLast('.', "img")
         val f = copyUri(uri, "flash.$ext") ?: return@launch
-        exec(Shell.fastboot(ctx, listOf("flash", partition, f.absolutePath), state.value.selectedFb))
+        flashNow(partition, f)
     }
+
+    fun flash(partition: String, file: File) = exec(Shell.fastboot(ctx, listOf("flash", partition, file.absolutePath), state.value.selectedFb))
+
+    private suspend fun flashNow(partition: String, file: File) = execNow(Shell.fastboot(ctx, listOf("flash", partition, file.absolutePath), state.value.selectedFb))
 
     fun flashVbmetaDisable(uri: Uri) = viewModelScope.launch {
         val f = copyUri(uri, "vbmeta.img") ?: return@launch
-        val p = f.absolutePath
-        val serial = state.value.selectedFb
-        val base = Shell.fastboot(ctx, emptyList(), serial).dropLast(0) // prefix
-        val fb = Shell.fastboot(ctx, emptyList(), serial)
-        // build commands with disable flags
-        val cmd = fb + listOf("--disable-verity","--disable-verification","flash","vbmeta",p)
-        exec(cmd)
+        flashVbmetaNow(f)
     }
+
+    fun flashVbmetaFile(file: File) = exec(
+        Shell.fastboot(ctx, listOf("--disable-verity", "--disable-verification", "flash", "vbmeta", file.absolutePath), state.value.selectedFb)
+    )
+
+    private suspend fun flashVbmetaNow(file: File) = execNow(
+        Shell.fastboot(ctx, listOf("--disable-verity", "--disable-verification", "flash", "vbmeta", file.absolutePath), state.value.selectedFb)
+    )
 
     private suspend fun copyUri(uri: Uri, name: String): File? = runCatching {
         val f = File(ctx.cacheDir, name)
@@ -130,6 +161,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         f
     }.onFailure { log("ERR: ${it.message}") }.getOrNull()
 
-    fun clearLog() = _state.update { it.copy(log = "") }
-    private fun log(s: String) = _state.update { it.copy(log = it.log + s + "\n") }
+    fun clearLog() = _state.update { it.copy(log = emptyList()) }
+
+    private fun log(s: String) {
+        if (s.isBlank()) return
+        _state.update { state ->
+            val lines = s.replace("\r\n", "\n").split("\n").filter { it.isNotBlank() }
+            val next = state.log + lines
+            state.copy(log = if (next.size > 500) next.takeLast(500) else next)
+        }
+    }
 }
