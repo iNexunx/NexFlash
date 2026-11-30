@@ -82,13 +82,7 @@ fun NexFlashRoot(vm: MainViewModel = viewModel()) {
                 PrimaryTabRow(
                     selectedTabIndex = tab,
                     containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    indicator = { positions ->
-                        TabRowDefaults.SecondaryIndicator(
-                            Modifier.tabIndicatorOffset(positions[tab]),
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    }
+                    contentColor = MaterialTheme.colorScheme.onPrimary
                 ) {
                     tabs.forEachIndexed { i, t ->
                         Tab(
@@ -124,12 +118,7 @@ fun AccentMenu(selected: Int, onSelect: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Default.Palette, "Acento") }
-        DropdownMenu(
-            expanded = open,
-            onDismissRequest = { open = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(28.dp)
-        ) {
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             Accent.entries.forEachIndexed { i, a ->
                 DropdownMenuItem(
                     text = { Text(a.label, style = MaterialTheme.typography.bodyMedium) },
@@ -265,12 +254,7 @@ fun DevicePicker(devices: List<Device>, selected: String?, onSelect: (String) ->
             modifier = Modifier.menuAnchor().fillMaxWidth(),
             shape = RoundedCornerShape(24.dp)
         )
-        ExposedDropdownMenu(
-            expanded = exp,
-            onDismissRequest = { exp = false },
-            shape = RoundedCornerShape(28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        ) {
+        ExposedDropdownMenu(expanded = exp, onDismissRequest = { exp = false }) {
             devices.forEach { d ->
                 DropdownMenuItem(
                     text = { Text("${d.serial}  [${d.state}] ${d.detail}", style = MaterialTheme.typography.bodySmall) },

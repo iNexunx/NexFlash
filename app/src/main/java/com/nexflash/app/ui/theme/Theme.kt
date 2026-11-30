@@ -12,7 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private data class Palette(
+data class Palette(
     val lightPrimary: Color,
     val lightContainer: Color,
     val lightSurface: Color,

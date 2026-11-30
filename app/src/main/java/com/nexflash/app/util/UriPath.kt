@@ -32,7 +32,7 @@ object UriPath {
                 val id = docId.substringAfterLast(':')
                 val base = if (docId.startsWith("msf:")) "content://msf" else "content://downloads/public_downloads"
                 val target = runCatching { Uri.withAppendedPath(Uri.parse(base), id) }.getOrNull() ?: return null
-                return queryData(ctx, target)
+                return queryData(ctx, target)?.let(::File)
             }
             else -> return null
         }
